@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Slope">
+<meta name="theme-color" content="#000000">
+<title>Slope Angle</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#fff;overflow:hidden;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+body{font-family:-apple-system,"SF Pro Display","Helvetica Neue",Arial,sans-serif;
+  display:grid;place-items:center;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#face{display:flex;flex-direction:column;align-items:center;transition:transform .25s ease}
+#n{font-size:52vmin;font-weight:800;line-height:.95;font-variant-numeric:tabular-nums;letter-spacing:-.03em;white-space:nowrap}
+#n span{font-size:.45em;vertical-align:top;margin-left:.03em;font-weight:700}
+#sub{font-size:6.5vmin;font-weight:700;min-height:1.3em;letter-spacing:.04em;color:#fff}
+#sub.hold{background:#fff;color:#000;padding:0 .5em;border-radius:.2em}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:5vmin;background:#000;padding:8vmin;text-align:center}
+#start button{font:inherit;font-size:9vmin;font-weight:800;color:#000;background:#fff;border:0;
+  border-radius:3vmin;padding:4vmin 10vmin;min-height:44px}
+#start p,#msg{font-size:4.6vmin;line-height:1.35;margin:0;max-width:40em}
+#msg{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 4vmin);text-align:center;padding:0 6vmin}
+@media (prefers-reduced-motion:reduce){#face{transition:none}}
+</style>
+</head>
+<body>
+<div id="face" aria-live="polite">
+  <div id="n">--<span>°</span></div>
+  <div id="sub">TAP TO HOLD</div>
+</div>
+<div id="msg"></div>
+<div id="start">
+  <button id="go">START</button>
+  <p>Stand the phone on its left or right edge, lined up with the fall line. The number turns to stay upright. Tap the screen to freeze a reading.</p>
+</div>
+<script>
+{
+  const n = document.getElementById('n');
+  const sub = document.getElementById('sub');
+  const face = document.getElementById('face');
+  const startEl = document.getElementById('start');
+  const msg = document.getElementById('msg');
+  const D = 180 / Math.PI, R = Math.PI / 180, K = 0.18;
+
+  let slope = null, dx = 0, dy = 1, rot = 0, held = false, lastEvt = 0, lastShown = '';
+  let lock = null;
+
+  const say = t => { msg.textContent = t; };
+
+  function onOri(e) {
+    if (e.beta == null) return;
+    lastEvt = Date.now();
+    const b = e.beta * R, g = (e.gamma || 0) * R;
+    // Elevation of the phone's long axis above horizontal = slope of the edge it rests on.
+    const s = Math.asin(Math.min(1, Math.abs(Math.sin(b)))) * D;
+    slope = slope == null ? s : slope + K * (s - slope);
+    // Direction of "down" in screen coordinates, used to keep the number upright.
+    const ndx = Math.sin(g) * Math.cos(b), ndy = Math.sin(b);
+    dx += K * (ndx - dx); dy += K * (ndy - dy);
+  }
+
+  function screenAngle() {
+    if (typeof window.orientation === 'number') return window.orientation;
+    return (screen.orientation && screen.orientation.angle) || 0;
+  }
+
+  function diff(a, b) { let d = ((a - b) % 360 + 540) % 360 - 180; return d; }
+
+  function frame() {
+    if (slope != null) {
+      if (!held) {
+        const t = String(Math.round(slope));
+        if (t !== lastShown) { n.firstChild.nodeValue = t; lastShown = t; }
+      }
+      if (Math.hypot(dx, dy) > 0.4) {
+        const want = Math.atan2(-dx, dy) * D;
+        if (Math.abs(diff(want, rot)) > 55) rot = Math.round(want / 90) * 90;
+      }
+      face.style.transform = 'rotate(' + (rot - screenAngle()) + 'deg)';
+    }
+    if (lastEvt && Date.now() - lastEvt > 3000) say('Sensor stopped. Reload the page.');
+    requestAnimationFrame(frame);
+  }
+
+  async function wake() {
+    try { if ('wakeLock' in navigator) lock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && startEl.hidden) wake();
+  });
+
+  document.getElementById('go').addEventListener('click', async () => {
+    try {
+      if (typeof DeviceOrientationEvent !== 'undefined' &&
+          typeof DeviceOrientationEvent.requestPermission === 'function') {
+        const r = await DeviceOrientationEvent.requestPermission();
+        if (r !== 'granted') {
+          say('Motion access was denied. Close Safari tab, reopen the page, and tap Allow.');
+          return;
+        }
+      }
+    } catch (err) {
+      say('Could not get motion access. Open this page directly in Safari over https.');
+      return;
+    }
+    window.addEventListener('deviceorientation', onOri);
+    startEl.hidden = true;
+    wake();
+    setTimeout(() => {
+      if (!lastEvt) say('No sensor data. Open this page directly in Safari over https, not inside another app.');
+    }, 2500);
+    requestAnimationFrame(frame);
+  });
+
+  face.addEventListener('click', () => {
+    if (slope == null) return;
+    held = !held;
+    sub.textContent = held ? 'HOLD' : 'TAP TO HOLD';
+    sub.classList.toggle('hold', held);
+    if (!held) lastShown = '';
+  });
+  document.body.addEventListener('click', e => {
+    if (e.target === document.body) face.click();
+  });
+}
+</script>
+</body>
+</html>
